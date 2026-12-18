@@ -2,10 +2,13 @@ from dotenv import load_dotenv
 load_dotenv()
 from collections import Counter
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from . import repository
 from .data_sources import TopicDataService
+from .db import get_session
 from .model import SentimentModel
 
 app = FastAPI(title="SentiFlow API")
@@ -41,7 +44,7 @@ def predict(req: PredictionRequest):
 
 
 @app.post("/analyze_topic")
-def analyze_topic(req: TopicRequest):
+def analyze_topic(req: TopicRequest, session: Session = Depends(get_session)):
     keyword = req.keyword.strip()
     if not keyword:
         raise HTTPException(status_code=400, detail="Keyword is empty")
@@ -68,18 +71,26 @@ def analyze_topic(req: TopicRequest):
             ),
         )
 
-    texts = [item["text"] for item in items]
-    predictions = model.predict_batch(texts)
+    # Only run the models on articles we have not scored before.
+    keys = [repository.dedupe_key(item) for item in items]
+    known = repository.existing_predictions(session, keys)
+    new_idx = [i for i, key in enumerate(keys) if key not in known]
+    fresh = model.predict_batch([items[i]["text"] for i in new_idx])
+    fresh_by_idx = dict(zip(new_idx, fresh))
 
     enriched_items = []
+    scored = []
     emotion_counter: Counter[str] = Counter()
     label_counter: Counter[str] = Counter()
 
-    for item, prediction in zip(items, predictions):
+    for i, (item, key) in enumerate(zip(items, keys)):
+        is_new = i in fresh_by_idx
+        prediction = fresh_by_idx[i] if is_new else known[key]
         emotion = prediction.get("emotion", "NEUTRAL")
         label = prediction.get("label", "NEUTRAL")
         emotion_counter[emotion] += 1
         label_counter[label] += 1
+        scored.append((item, prediction, is_new))
         enriched_items.append(
             {
                 **item,
@@ -88,13 +99,20 @@ def analyze_topic(req: TopicRequest):
                 "sentiment_value": float(prediction.get("sentiment_value", 0.0)),
                 "emotion": emotion,
                 "emotion_score": float(prediction.get("emotion_score", 0.0)),
+                "cached": not is_new,
             }
         )
 
     sentiment_label = label_counter.most_common(1)[0][0] if label_counter else "NEUTRAL"
     top_emotion = emotion_counter.most_common(1)[0][0] if emotion_counter else "NEUTRAL"
 
+    search = repository.save_analysis(
+        session, keyword, req.source, scored, sentiment_label, top_emotion
+    )
+
     return {
+        "search_id": search.id,
+        "cached_count": len(enriched_items) - len(new_idx),
         "keyword": keyword,
         "source": req.source,
         "count": len(enriched_items),
@@ -104,3 +122,19 @@ def analyze_topic(req: TopicRequest):
         "source_errors": errors,
         "items": enriched_items,
     }
+
+
+@app.get("/history")
+def get_history(limit: int = Query(20, ge=1, le=100), session: Session = Depends(get_session)):
+    return {"searches": repository.history(session, limit)}
+
+
+@app.get("/topics/{keyword}/trend")
+def get_trend(keyword: str, days: int = Query(30, ge=1, le=365), session: Session = Depends(get_session)):
+    return {"keyword": keyword, "days": days, "points": repository.trend(session, keyword, days)}
+
+
+@app.get("/articles/search")
+def article_search(q: str = Query(..., min_length=2), limit: int = Query(20, ge=1, le=100),
+                   session: Session = Depends(get_session)):
+    return {"query": q, "results": repository.search_articles(session, q, limit)}

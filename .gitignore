@@ -1,0 +1,17 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+*.pyc.*
+.venv/
+venv/
+.pytest_cache/
+
+# local
+.taste-skill/
+.streamlit/secrets.toml
+pgdata/

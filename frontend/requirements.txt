@@ -1,17 +1,5 @@
-# streamlit
-# requests
-# pandas
-# matplotlib
-# wordcloud
-# numpy
-# altair
-# tensorflow
-# python-dotenv
 streamlit
 pandas
 wordcloud
-transformers
-torch
 requests
 python-dotenv
-scikit-learn

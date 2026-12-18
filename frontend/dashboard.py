@@ -1,29 +1,26 @@
-import streamlit as st
-#import requests
-import pandas as pd
+import os
 import time
-#from requests import HTTPError
-from wordcloud import WordCloud
-#import os
 
-#API_URL = os.getenv("API_URL", "http://localhost:8000")
-from model import SentimentModel
-from data_sources import TopicDataService
-from collections import Counter
+import pandas as pd
+import requests
+import streamlit as st
 from dotenv import load_dotenv
+from wordcloud import WordCloud
 
 load_dotenv()
 
-@st.cache_resource
-def load_model():
-    return SentimentModel()
 
-@st.cache_resource
-def load_topic_service():
-    return TopicDataService()
+def _api_url() -> str:
+    url = os.getenv("API_URL")
+    if not url:
+        try:
+            url = st.secrets.get("API_URL")
+        except Exception:
+            url = None
+    return (url or "http://localhost:8000").rstrip("/")
 
-model = load_model()
-topic_data = load_topic_service()
+
+API_URL = _api_url()
 
 st.set_page_config(page_title="SentiFlow Dashboard", layout="wide")
 
@@ -32,104 +29,39 @@ st.title("SentiFlow - Real-Time Sentiment Intelligence")
 # Sidebar
 with st.sidebar:
     st.header("Actions")
-    mode = st.radio("Mode:", ["Manual Text", "Topic Tracking"])
+    mode = st.radio("Mode:", ["Manual Text", "Topic Tracking", "Trends", "History"])
     autorefresh = st.checkbox("Auto-refresh predictions", value=False)
     refresh_interval = st.slider("Auto-refresh interval (seconds)", 5, 60, 15)
+    st.caption(f"API: {API_URL}")
 
 
-# API functions
-# @st.cache_data
-# def fetch_prediction(text):
-#     r = requests.post(f"{API_URL}/predict", json={"text": text}, timeout=60)
-#     r.raise_for_status()
-#     return r.json()
-@st.cache_data
-def fetch_prediction(text):
-    return model.predict(text)
+class ApiError(Exception):
+    pass
 
-# @st.cache_data(show_spinner=False)
-# def fetch_topic(keyword, source, limit):
-#     r = requests.post(
-#         f"{API_URL}/analyze_topic",
-#         json={"keyword": keyword, "source": source, "limit": limit},
-#         timeout=60,
-#     )
-#     r.raise_for_status()
-#     return r.json()
+
+def _call(method, path, **kwargs):
+    try:
+        r = requests.request(method, f"{API_URL}{path}", timeout=180, **kwargs)
+    except requests.RequestException as exc:
+        raise ApiError(f"Cannot reach the SentiFlow API at {API_URL}: {exc}") from exc
+    if not r.ok:
+        try:
+            detail = r.json().get("detail", r.text)
+        except ValueError:
+            detail = r.text
+        raise ApiError(f"API error {r.status_code}: {detail}")
+    return r.json()
+
+
 @st.cache_data(show_spinner=False)
+def fetch_prediction(text):
+    return _call("POST", "/predict", json={"text": text})
+
+
 def fetch_topic(keyword, source, limit):
-    fetch_result = topic_data.fetch(
-        keyword=keyword,
-        source=source,
-        limit=limit
-    )
+    # Not cached here: the API stores every search and skips re-scoring known articles.
+    return _call("POST", "/analyze_topic", json={"keyword": keyword, "source": source, "limit": limit})
 
-    items = fetch_result["items"]
-    errors = fetch_result["errors"]
-
-    if not items:
-        return {
-            "keyword": keyword,
-            "source": source,
-            "count": 0,
-            "sentiment_label": "NEUTRAL",
-            "dominant_emotion": "NEUTRAL",
-            "emotion_breakdown": {},
-            "source_errors": errors,
-            "items": [],
-        }
-
-    texts = [item["text"] for item in items]
-
-    predictions = model.predict_batch(texts)
-
-    enriched_items = []
-    emotion_counter = Counter()
-    label_counter = Counter()
-
-    for item, prediction in zip(items, predictions):
-
-        emotion = prediction.get("emotion", "NEUTRAL")
-        label = prediction.get("label", "NEUTRAL")
-
-        emotion_counter[emotion] += 1
-        label_counter[label] += 1
-
-        enriched_items.append({
-            **item,
-            "label": label,
-            "score": float(prediction.get("score", 0.0)),
-            "sentiment_value": float(
-                prediction.get("sentiment_value", 0.0)
-            ),
-            "emotion": emotion,
-            "emotion_score": float(
-                prediction.get("emotion_score", 0.0)
-            ),
-        })
-
-    sentiment_label = (
-        label_counter.most_common(1)[0][0]
-        if label_counter
-        else "NEUTRAL"
-    )
-
-    top_emotion = (
-        emotion_counter.most_common(1)[0][0]
-        if emotion_counter
-        else "NEUTRAL"
-    )
-
-    return {
-        "keyword": keyword,
-        "source": source,
-        "count": len(enriched_items),
-        "sentiment_label": sentiment_label,
-        "dominant_emotion": top_emotion,
-        "emotion_breakdown": dict(emotion_counter),
-        "source_errors": errors,
-        "items": enriched_items,
-    }
 
 def render_wordcloud(texts):
     joined = " ".join(str(text) for text in texts if str(text).strip()).strip()
@@ -154,8 +86,12 @@ if mode == "Manual Text":
 
         else:
             # 🔹 Single prediction
-            with st.spinner("Analyzing text..."):
-                pred = fetch_prediction(text)
+            try:
+                with st.spinner("Analyzing text..."):
+                    pred = fetch_prediction(text)
+            except ApiError as exc:
+                st.error(str(exc))
+                st.stop()
 
             metrics = st.columns(4)
             metrics[0].metric("Sentiment", pred["label"])
@@ -212,17 +148,21 @@ elif mode == "Topic Tracking":
     controls = st.columns([3, 1, 1])
     keyword = controls[0].text_input("Search keyword", placeholder="e.g. Tesla, IPL, iPhone")
     # source = controls[1].selectbox("Source", ["all", "newsapi", "gnews", "twitter"])
-    source = controls[1].selectbox("Source",["gnews"])
+    source = controls[1].selectbox("Source", ["gnews", "newsapi", "all"])
     limit = controls[2].slider("Texts", 50, 100, 50, step=10)
 
     if st.button("Track Topic"):
         if not keyword.strip():
             st.warning("Enter a keyword to fetch and analyze real texts.")
         else:
-            with st.spinner(
-                f"Fetching and analyzing {limit} texts for '{keyword}'..."
-            ):
-                topic = fetch_topic(keyword, source, limit)
+            try:
+                with st.spinner(
+                    f"Fetching and analyzing {limit} texts for '{keyword}'..."
+                ):
+                    topic = fetch_topic(keyword, source, limit)
+            except ApiError as exc:
+                st.error(str(exc))
+                st.stop()
 
             source_errors = topic.get("source_errors", {})
 
@@ -250,8 +190,8 @@ elif mode == "Topic Tracking":
             )
 
             metrics[3].metric(
-                "Source",
-                topic.get("source", "gnews")
+                "Already scored (from DB)",
+                topic.get("cached_count", 0)
             )
 
             emotion_df = pd.DataFrame(
@@ -303,3 +243,53 @@ elif mode == "Topic Tracking":
                 render_wordcloud(
                     items_df["text"].tolist()
                 )
+
+
+elif mode == "Trends":
+    controls = st.columns([3, 1])
+    keyword = controls[0].text_input("Tracked keyword", placeholder="Same keyword you used in Topic Tracking")
+    days = controls[1].slider("Days", 7, 90, 30)
+
+    if keyword.strip():
+        try:
+            points = _call("GET", f"/topics/{requests.utils.quote(keyword.strip(), safe='')}/trend",
+                           params={"days": days})["points"]
+        except ApiError as exc:
+            st.error(str(exc))
+            st.stop()
+
+        if not points:
+            st.info("No stored articles for this keyword yet. Run Topic Tracking first.")
+        else:
+            df = pd.DataFrame(points)
+            df["day"] = pd.to_datetime(df["day"])
+            df = df.set_index("day")
+            st.subheader("Articles per day by sentiment")
+            st.bar_chart(df[["positive", "neutral", "negative", "mixed"]])
+            st.subheader("Average sentiment (-1 negative to +1 positive)")
+            st.line_chart(df[["avg_sentiment"]])
+            st.dataframe(df.reset_index(), use_container_width=True)
+
+
+elif mode == "History":
+    try:
+        searches = _call("GET", "/history", params={"limit": 50})["searches"]
+    except ApiError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    if not searches:
+        st.info("No searches yet.")
+    else:
+        st.subheader("Recent searches")
+        st.dataframe(pd.DataFrame(searches), use_container_width=True)
+
+    st.subheader("Search stored articles")
+    q = st.text_input("Full-text query", placeholder='e.g. "price cut" -recall')
+    if q.strip() and len(q.strip()) >= 2:
+        try:
+            results = _call("GET", "/articles/search", params={"q": q.strip()})["results"]
+        except ApiError as exc:
+            st.error(str(exc))
+            st.stop()
+        st.dataframe(pd.DataFrame(results), use_container_width=True) if results else st.info("No matches.")

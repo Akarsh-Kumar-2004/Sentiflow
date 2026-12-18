@@ -1,37 +1,52 @@
 # SentiFlow
 
-SentiFlow is a real-time sentiment intelligence system with:
-- FastAPI backend using HuggingFace DistilBERT sentiment model
-- Streamlit frontend dashboard
-- Batch CSV and manual text support
-- Sentiment distribution, trends, word cloud
+Sentiment and emotion analysis for news and text, with history and trends stored in PostgreSQL 16.
+
+- **Backend:** FastAPI + two Hugging Face models (RoBERTa sentiment, DistilRoBERTa emotion)
+- **Database:** PostgreSQL 16 via SQLAlchemy 2 + psycopg 3, migrations with Alembic
+- **Frontend:** Streamlit dashboard that talks to the API only
+
+## How it works
+
+`POST /analyze_topic` fetches articles (GNews / NewsAPI), looks each one up in Postgres by URL
+(or a text hash when there is no URL), scores **only the new ones**, stores everything, and
+returns the results. Repeat searches are fast and spend no API quota on re-scoring.
 
 ## Setup
 
-1. Create Python venv
 ```bash
-python -m venv .venv
-.venv\Scripts\activate
-```
-2. Install backend and frontend deps
-```bash
-pip install -r sentiflow/backend/requirements.txt
-pip install -r sentiflow/frontend/requirements.txt
+python -m venv .venv && .venv\Scripts\activate
+pip install -r backend/requirements.txt -r frontend/requirements.txt
+cp .env.example .env        # then add GNEWS_API_KEY (and optionally NEWSAPI_KEY)
+docker compose up -d db     # Postgres 16 on localhost:5432
+alembic upgrade head        # create tables
 ```
 
-## Start backend
+## Run
 
 ```bash
-uvicorn sentiflow.backend.app:app --reload --port 8000
+uvicorn backend.app:app --reload --port 8000
+streamlit run frontend/dashboard.py
 ```
 
-## Start frontend
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /predict` `{"text": "..."}` | Score one text (chunk-level sentiment + emotion) |
+| `POST /analyze_topic` `{"keyword", "source", "limit"}` | Fetch, score new articles, store, return |
+| `GET /history?limit=20` | Recent searches |
+| `GET /topics/{keyword}/trend?days=30` | Daily positive/negative/neutral counts + mean sentiment |
+| `GET /articles/search?q=...` | Full-text search over stored articles (tsvector + GIN) |
+
+## Tests
 
 ```bash
-streamlit run sentiflow/frontend/dashboard.py
+python -m pytest backend/test_api.py   # needs the db container + migrations; models are faked
 ```
 
-## API endpoints
-- `POST /predict` {"text": "some text"}
-- `POST /predict_batch` {"texts": ["t1", "t2"]}
-- `POST /predict_csv` {"csv_path": "path/to.csv", "text_column": "text"}
+## Deploying
+
+Streamlit Community Cloud only runs the dashboard. Host the API (Render, Railway, Fly.io) with a
+`DATABASE_URL` from Neon or Supabase, run `alembic upgrade head` once against it, then set
+`API_URL` in the Streamlit app's secrets.
