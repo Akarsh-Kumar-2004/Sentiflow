@@ -1,19 +1,10 @@
----
-title: SentiFlow API
-colorFrom: blue
-colorTo: green
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # SentiFlow
 
 Sentiment and emotion analysis for news and text, with history and trends stored in PostgreSQL 16.
 
 - **Backend:** FastAPI + two Hugging Face models (RoBERTa sentiment, DistilRoBERTa emotion)
 - **Database:** PostgreSQL 16 via SQLAlchemy 2 + psycopg 3, migrations with Alembic
-- **Frontend:** Streamlit dashboard that talks to the API only
+- **Frontend:** Streamlit dashboard (runs the models in-process, shares the `backend` package)
 
 ## How it works
 
@@ -54,15 +45,19 @@ streamlit run frontend/dashboard.py
 python -m pytest backend/test_api.py   # needs the db container + migrations; models are faked
 ```
 
-## Deploying (all free)
+## Deploying (free)
 
 1. **Database:** create a Neon project and copy the pooled connection string.
-2. **API on a Hugging Face Space (Docker):** the `Dockerfile` bundles the models, runs
-   `alembic upgrade head` on start and serves on port 7860. The front matter at the top of this
-   README is what Hugging Face reads. In the Space's Settings > Variables and secrets add the secrets
-   `DATABASE_URL`, `GNEWS_API_KEY` (and optionally `NEWSAPI_KEY`).
-3. **Dashboard on Streamlit Community Cloud:** main file `frontend/dashboard.py`, requirements
-   `frontend/requirements.txt`, and in Secrets: `API_URL = "https://<user>-<space>.hf.space"`.
+2. **Dashboard on Streamlit Community Cloud:** main file `frontend/dashboard.py`. In the app's Secrets add:
 
-Free Spaces sleep after about two days without traffic and wake on the next request, which takes a
-minute while the models load.
+   ```toml
+   DATABASE_URL = "postgresql://...-pooler.../neondb?sslmode=require"
+   GNEWS_API_KEY = "..."
+   ```
+
+   The dashboard imports the `backend` package directly, so the models run inside the Streamlit app
+   and it creates/upgrades the tables on start. The FastAPI service in `backend/app.py` is the same
+   logic as an HTTP API for local use or other clients; it is not needed in production.
+
+The first start downloads the models (about 1.5 GB), so it takes a few minutes. Streamlit apps
+sleep after inactivity and wake on the next visit.
