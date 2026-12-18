@@ -1,30 +1,68 @@
 import os
+import sys
 import time
+from pathlib import Path
 
 import pandas as pd
-import requests
 import streamlit as st
 from dotenv import load_dotenv
 from wordcloud import WordCloud
 
+# Make the repo root importable so we can reuse the backend package (models, data sources, DB code).
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 load_dotenv()
-
-
-def _api_url() -> str:
-    url = os.getenv("API_URL")
-    if not url:
-        try:
-            url = st.secrets.get("API_URL")
-        except Exception:
-            url = None
-    return (url or "http://localhost:8000").rstrip("/")
-
-
-API_URL = _api_url()
 
 st.set_page_config(page_title="SentiFlow Dashboard", layout="wide")
 
 st.title("SentiFlow - Real-Time Sentiment Intelligence")
+
+# Streamlit Cloud exposes top-level secrets as environment variables; mirror them for local secrets.toml.
+try:
+    for _key in ("DATABASE_URL", "GNEWS_API_KEY", "NEWSAPI_KEY"):
+        if _key not in os.environ and _key in st.secrets:
+            os.environ[_key] = str(st.secrets[_key])
+except Exception:
+    pass
+
+from backend import repository, service  # noqa: E402  (after env is ready: db.py reads DATABASE_URL)
+from backend.data_sources import TopicDataService  # noqa: E402
+from backend.db import SessionLocal  # noqa: E402
+from backend.model import SentimentModel  # noqa: E402
+
+ApiError = service.ServiceError  # kept so the error handling below reads the same
+
+
+@st.cache_resource(show_spinner="Loading models (first start takes a few minutes)...")
+def load_model():
+    return SentimentModel()
+
+
+@st.cache_resource
+def load_topic_service():
+    return TopicDataService()
+
+
+@st.cache_resource(show_spinner=False)
+def ensure_schema():
+    """Create/upgrade tables once per server start (same migration the API uses)."""
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "backend" / "migrations"))
+    command.upgrade(cfg, "head")
+    return True
+
+
+try:
+    ensure_schema()
+except Exception as exc:
+    st.error(f"Cannot reach the database. Check DATABASE_URL in the app secrets. ({exc})")
+    st.stop()
+
+model = load_model()
+topic_data = load_topic_service()
 
 # Sidebar
 with st.sidebar:
@@ -32,35 +70,17 @@ with st.sidebar:
     mode = st.radio("Mode:", ["Manual Text", "Topic Tracking", "Trends", "History"])
     autorefresh = st.checkbox("Auto-refresh predictions", value=False)
     refresh_interval = st.slider("Auto-refresh interval (seconds)", 5, 60, 15)
-    st.caption(f"API: {API_URL}")
 
 
-class ApiError(Exception):
-    pass
-
-
-def _call(method, path, **kwargs):
-    try:
-        r = requests.request(method, f"{API_URL}{path}", timeout=180, **kwargs)
-    except requests.RequestException as exc:
-        raise ApiError(f"Cannot reach the SentiFlow API at {API_URL}: {exc}") from exc
-    if not r.ok:
-        try:
-            detail = r.json().get("detail", r.text)
-        except ValueError:
-            detail = r.text
-        raise ApiError(f"API error {r.status_code}: {detail}")
-    return r.json()
-
-
-@st.cache_data(show_spinner=False)
+@st.cache_data
 def fetch_prediction(text):
-    return _call("POST", "/predict", json={"text": text})
+    return model.predict(text)
 
 
 def fetch_topic(keyword, source, limit):
-    # Not cached here: the API stores every search and skips re-scoring known articles.
-    return _call("POST", "/analyze_topic", json={"keyword": keyword, "source": source, "limit": limit})
+    # Not cached by Streamlit: the database remembers every article, so repeat searches skip scoring.
+    with SessionLocal() as session:
+        return service.analyze_topic(session, model, topic_data, keyword, source, limit)
 
 
 def render_wordcloud(texts):
@@ -252,9 +272,9 @@ elif mode == "Trends":
 
     if keyword.strip():
         try:
-            points = _call("GET", f"/topics/{requests.utils.quote(keyword.strip(), safe='')}/trend",
-                           params={"days": days})["points"]
-        except ApiError as exc:
+            with SessionLocal() as session:
+                points = repository.trend(session, keyword.strip(), days)
+        except Exception as exc:
             st.error(str(exc))
             st.stop()
 
@@ -273,8 +293,9 @@ elif mode == "Trends":
 
 elif mode == "History":
     try:
-        searches = _call("GET", "/history", params={"limit": 50})["searches"]
-    except ApiError as exc:
+        with SessionLocal() as session:
+            searches = repository.history(session, 50)
+    except Exception as exc:
         st.error(str(exc))
         st.stop()
 
@@ -288,8 +309,9 @@ elif mode == "History":
     q = st.text_input("Full-text query", placeholder='e.g. "price cut" -recall')
     if q.strip() and len(q.strip()) >= 2:
         try:
-            results = _call("GET", "/articles/search", params={"q": q.strip()})["results"]
-        except ApiError as exc:
+            with SessionLocal() as session:
+                results = repository.search_articles(session, q.strip(), 20)
+        except Exception as exc:
             st.error(str(exc))
             st.stop()
         st.dataframe(pd.DataFrame(results), use_container_width=True) if results else st.info("No matches.")
