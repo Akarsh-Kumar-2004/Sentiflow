@@ -47,6 +47,13 @@ python -m pytest backend/test_api.py   # needs the db container + migrations; mo
 
 ## Deploying
 
-Streamlit Community Cloud only runs the dashboard. Host the API (Render, Railway, Fly.io) with a
-`DATABASE_URL` from Neon or Supabase, run `alembic upgrade head` once against it, then set
-`API_URL` in the Streamlit app's secrets.
+1. **Database:** create a Neon project (region closest to your API) and copy the pooled connection string.
+2. **API on Render:** New > Blueprint, pick this repo. `render.yaml` builds CPU-only PyTorch, runs
+   `alembic upgrade head` on every start, then launches uvicorn. Fill in `DATABASE_URL`,
+   `GNEWS_API_KEY` (and optionally `NEWSAPI_KEY`) when prompted.
+3. **Dashboard on Streamlit Community Cloud:** main file `frontend/dashboard.py`, requirements
+   `frontend/requirements.txt`, and in Secrets: `API_URL = "https://<your-service>.onrender.com"`.
+
+Notes: the two models need roughly 1 GB of RAM, more than Render's free 512 MB, so use the `starter`
+plan if the service gets killed. Free instances also sleep when idle, so the first request after a
+pause takes a while.
