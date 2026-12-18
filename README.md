@@ -1,5 +1,7 @@
 # SentiFlow
 
+**Live demo:** https://sentiflow-uchc7xmasvswttaazapp6qq.streamlit.app/
+
 Sentiment and emotion analysis for news and text, with history and trends stored in PostgreSQL 16.
 
 - **Backend:** FastAPI + two Hugging Face models (RoBERTa sentiment, DistilRoBERTa emotion)
@@ -48,7 +50,7 @@ python -m pytest backend/test_api.py   # needs the db container + migrations; mo
 ## Deploying (free)
 
 1. **Database:** create a Neon project and copy the pooled connection string.
-2. **Dashboard on Streamlit Community Cloud:** main file `frontend/dashboard.py`. In the app's Secrets add:
+2. **Dashboard on Streamlit Community Cloud** ([live app](https://sentiflow-uchc7xmasvswttaazapp6qq.streamlit.app/)): main file `frontend/dashboard.py`. In the app's Secrets add:
 
    ```toml
    DATABASE_URL = "postgresql://...-pooler.../neondb?sslmode=require"
