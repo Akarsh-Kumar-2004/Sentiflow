@@ -1,3 +1,12 @@
+---
+title: SentiFlow API
+colorFrom: blue
+colorTo: green
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # SentiFlow
 
 Sentiment and emotion analysis for news and text, with history and trends stored in PostgreSQL 16.
@@ -45,15 +54,15 @@ streamlit run frontend/dashboard.py
 python -m pytest backend/test_api.py   # needs the db container + migrations; models are faked
 ```
 
-## Deploying
+## Deploying (all free)
 
-1. **Database:** create a Neon project (region closest to your API) and copy the pooled connection string.
-2. **API on Render:** New > Blueprint, pick this repo. `render.yaml` builds CPU-only PyTorch, runs
-   `alembic upgrade head` on every start, then launches uvicorn. Fill in `DATABASE_URL`,
-   `GNEWS_API_KEY` (and optionally `NEWSAPI_KEY`) when prompted.
+1. **Database:** create a Neon project and copy the pooled connection string.
+2. **API on a Hugging Face Space (Docker):** the `Dockerfile` bundles the models, runs
+   `alembic upgrade head` on start and serves on port 7860. The front matter at the top of this
+   README is what Hugging Face reads. In the Space's Settings > Variables and secrets add the secrets
+   `DATABASE_URL`, `GNEWS_API_KEY` (and optionally `NEWSAPI_KEY`).
 3. **Dashboard on Streamlit Community Cloud:** main file `frontend/dashboard.py`, requirements
-   `frontend/requirements.txt`, and in Secrets: `API_URL = "https://<your-service>.onrender.com"`.
+   `frontend/requirements.txt`, and in Secrets: `API_URL = "https://<user>-<space>.hf.space"`.
 
-Notes: the two models need roughly 1 GB of RAM, more than Render's free 512 MB, so use the `starter`
-plan if the service gets killed. Free instances also sleep when idle, so the first request after a
-pause takes a while.
+Free Spaces sleep after about two days without traffic and wake on the next request, which takes a
+minute while the models load.
