@@ -67,7 +67,7 @@ topic_data = load_topic_service()
 # Sidebar
 with st.sidebar:
     st.header("Actions")
-    mode = st.radio("Mode:", ["Manual Text", "Topic Tracking", "Trends", "History"])
+    mode = st.radio("Mode:", ["Topic Tracking", "Trends", "History", "Manual Text"])
     autorefresh = st.checkbox("Auto-refresh predictions", value=False)
     refresh_interval = st.slider("Auto-refresh interval (seconds)", 5, 60, 15)
 
