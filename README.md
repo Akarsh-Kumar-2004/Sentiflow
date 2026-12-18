@@ -7,6 +7,16 @@ Search any topic, and SentiFlow pulls the latest articles, scores each one for *
 
 > The first load after a period of inactivity can take a minute or two, because the app sleeps when idle and reloads the ML models on wake-up.
 
+## Screenshots
+
+Topic Tracking for the keyword "CJP": sentiment, dominant emotion, emotion breakdown, and how many results were already scored in the database.
+
+![Topic Tracking overview](docs/dashboard-overview.png)
+
+Every fetched article with its sentiment label, emotion and scores, plus a word cloud of the topic.
+
+![Scored articles and word cloud](docs/dashboard-table-wordcloud.webp)
+
 ## What it does
 
 | Feature | Description |
