@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: sentiflow-api
+    runtime: python
+    region: singapore
+    plan: free            # models need ~1 GB RAM: if the service is killed for memory, switch to `starter`
+    healthCheckPath: /
+    buildCommand: >-
+      pip install torch --index-url https://download.pytorch.org/whl/cpu &&
+      pip install -r backend/requirements.txt
+    startCommand: alembic upgrade head && uvicorn backend.app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL     # Neon pooled connection string
+        sync: false
+      - key: GNEWS_API_KEY
+        sync: false
+      - key: NEWSAPI_KEY
+        sync: false
